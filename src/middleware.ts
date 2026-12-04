@@ -18,7 +18,7 @@ const UPLOAD_PREFIX = "/api/admin/uploads";
 function buildCsp(nonce: string): string {
   return [
     "default-src 'self'",
-    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
+    `script-src 'self' 'nonce-${nonce}'`,
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
     "img-src 'self' data: blob: https://images.pexels.com https://*.public.blob.vercel-storage.com",
     "font-src 'self' data: https://fonts.gstatic.com",

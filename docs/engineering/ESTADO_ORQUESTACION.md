@@ -118,7 +118,9 @@ Expand-Archive "_archive\2026-11-23\coralina-v1-a-v5-src-2026-11-23.zip" -Destin
 - Verificacion de correo: el registro responde 202, no emite sesion y envia un enlace de
   un solo uso (24 h). `/verify-email` confirma y emite la sesion; sin `RESEND_API_KEY` el
   enlace se devuelve para uso manual.
-- CSP con nonce por respuesta y `strict-dynamic`; el CSP de `next.config.ts` se elimino
+- CSP con nonce por respuesta; los scripts propios cargan por `'self'` y todo script inline
+  exige nonce. Se probo `'strict-dynamic'` y se descarto porque bloqueaba los chunks de las
+  paginas estaticas. El CSP de `next.config.ts` se elimino
   para no duplicar cabeceras. Verificado con navegador real: la tienda y el panel cargan
   sin errores de consola.
 - Riesgo aceptado: `npm audit` deja 6 avisos transitivos (5 moderados, 1 alto) que exigen

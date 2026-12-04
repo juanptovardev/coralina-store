@@ -83,5 +83,6 @@ Registro corto de decisiones ya tomadas y en produccion. Formato: contexto, deci
 ## ADR-0014: CSP con nonce por respuesta
 
 **Contexto:** el CSP permitia `script-src 'unsafe-inline'`, lo que anula buena parte de la proteccion contra inyeccion de scripts.
-**Decision:** el middleware genera un nonce por peticion, lo publica en `x-nonce` y `Content-Security-Policy` en la peticion (Next firma sus scripts con el) y emite el mismo header en la respuesta con `script-src 'self' 'nonce-...' 'strict-dynamic'`. El CSP se elimino de `next.config.ts` para no duplicar cabeceras. El matcher cubre paginas y APIs, salvo estaticos, imagenes de marca y uploads.
+**Decision:** el middleware genera un nonce por peticion, lo publica en `x-nonce` y `Content-Security-Policy` en la peticion (Next firma sus scripts con el) y emite el mismo header en la respuesta con `script-src 'self' 'nonce-...'`. El CSP se elimino de `next.config.ts` para no duplicar cabeceras. El matcher cubre paginas y APIs, salvo estaticos, imagenes de marca y uploads.
+**Nota:** se probo `'strict-dynamic'` y se descarto: las paginas generadas de forma estatica no reciben el nonce en sus etiquetas `<script>` y el navegador bloqueaba todos los chunks. Con `'self'` los chunks propios cargan y los scripts inline siguen exigiendo nonce.
 **Consecuencia:** un script inline sin nonce no se ejecuta. Si una pagina rompe por CSP, el sintoma es contenido que no hidrata; se verifica con navegador real en cada despliegue.
