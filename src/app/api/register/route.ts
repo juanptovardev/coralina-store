@@ -28,7 +28,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: securityError.error }, { status: securityError.status });
   }
   const ip = clientIp(req);
-  if (!rateLimit(ip)) {
+  if (!(await rateLimit(ip))) {
     return NextResponse.json(
       { ok: false, error: RATE_LIMIT_ERROR },
       { status: 429, headers: { "Retry-After": RATE_LIMIT_RETRY_AFTER } },
@@ -42,6 +42,8 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: check.error }, { status: 400 });
   }
   const { name, email, password } = check.data;
+  // Versión de sesión de la cuenta recién creada: viaja en la cookie de rol.
+  let newSessionVersion = 0;
 
   try {
     const [existingCustomer] = await db
@@ -66,7 +68,12 @@ export async function POST(req: Request) {
       );
     }
     const passwordHash = await hashPassword(password);
-    await db.insert(users).values({ email, passwordHash, name, role: "cliente" });
+    // La versión de sesión sale de la fila creada: la cookie la lleva para poder revocarla.
+    const inserted = await db
+      .insert(users)
+      .values({ email, passwordHash, name, role: "cliente" })
+      .returning({ sessionVersion: users.sessionVersion });
+    newSessionVersion = inserted[0]?.sessionVersion ?? 0;
   } catch (e) {
     // Email duplicado en carrera (unique) → mismo 409 que el check previo.
     if (isUniqueViolation(e)) {
@@ -83,7 +90,7 @@ export async function POST(req: Request) {
   // Auto-login: cookie firmada (HMAC en prod) con idénticos atributos que el
   // login del panel (session/route.ts POST).
   const store = await cookies();
-  store.set("coralina_role", await encodeRole("cliente"), {
+  store.set("coralina_role",         await encodeRole("cliente", 0), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",

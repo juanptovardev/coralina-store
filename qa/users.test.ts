@@ -61,6 +61,7 @@ const fakeUser: DbUser = {
   name: "Sofía (Test)",
   role: "admin",
   active: true,
+  sessionVersion: 0,
   lastLoginAt: null,
   createdAt: new Date(),
 };

@@ -365,7 +365,19 @@ export const users = pgTable("users", {
   role: text("role").$type<"admin" | "asesor" | "cliente">().notNull(),
   // Estado de la cuenta (T4): false = desactivada, no puede entrar al panel.
   active: boolean("active").notNull().default(true),
+  // Versión de sesión: al incrementarla, las cookies ya emitidas dejan de validar.
+  sessionVersion: integer("session_version").notNull().default(0),
   // Último login exitoso (T4). Best-effort: null mientras nunca haya entrado.
   lastLoginAt: timestamp("last_login_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Rate limit compartido (contador entre instancias)                   */
+/* ------------------------------------------------------------------ */
+
+export const rateLimits = pgTable("rate_limits", {
+  key: text("key").primaryKey(),
+  windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+  count: integer("count").notNull().default(0),
 });

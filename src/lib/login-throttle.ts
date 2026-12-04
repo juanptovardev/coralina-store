@@ -1,51 +1,32 @@
-// Throttle de login por cuenta (email|ip). En serverless el estado es por instancia
-// (fail-open de facto con varias); el rate-limit global por IP (rate-limit.ts) sigue activo.
+// Throttle de login por cuenta (email|ip). El conteo vive en el contador
+// compartido (Postgres en producción), así el bloqueo vale entre instancias.
+
+import { resolveCounter } from "./rate-limit-store";
 
 const WINDOW_MS = 15 * 60 * 1000; // ventana deslizante de 15 min
 const MAX_FAILURES = 5; // el 6º fallo dentro de la ventana bloquea
-const PURGE_MS = 20 * 60 * 1000; // purga perezosa de entradas más viejas que la ventana
-const MAX_KEYS = 5000; // tope de tamaño del mapa
 
-const failures = new Map<string, number[]>();
-
-// Purga perezosa: descarta timestamps >PURGE_MS y aplica el tope de tamaño
-// desalojando las claves más antiguas (orden de inserción del Map).
-function purge(now: number): void {
-  for (const [key, list] of failures) {
-    const fresh = list.filter((t) => now - t < PURGE_MS);
-    if (fresh.length === 0) failures.delete(key);
-    else failures.set(key, fresh);
-  }
-  while (failures.size > MAX_KEYS) {
-    const oldest = failures.keys().next().value as string | undefined;
-    if (oldest === undefined) break;
-    failures.delete(oldest);
-  }
-}
+// Cada throttle usa su propia clave en el contador compartido.
+const counterKey = (key: string): string => `login:${key}`;
 
 /** Registra un fallo de login para la clave (email|ip). */
-export function registerLoginFailure(key: string): void {
-  const now = Date.now();
-  const list = (failures.get(key) ?? []).filter((t) => now - t < WINDOW_MS);
-  list.push(now);
-  failures.set(key, list);
-  purge(now);
+export async function registerLoginFailure(key: string): Promise<void> {
+  await resolveCounter().hit(counterKey(key), WINDOW_MS);
 }
 
 /**
  * true si la clave está bloqueada (≥6 fallos en la ventana). retryAfterSeconds son
- * los segundos que faltan para que el fallo más antiguo salga de la ventana.
+ * los segundos que faltan para que la ventana venza.
  */
-export function checkLoginThrottle(key: string): { blocked: boolean; retryAfterSeconds: number } {
-  const now = Date.now();
-  const list = (failures.get(key) ?? []).filter((t) => now - t < WINDOW_MS);
-  failures.set(key, list); // normaliza la entrada (descarta vencidos)
-  if (list.length <= MAX_FAILURES) return { blocked: false, retryAfterSeconds: 0 };
-  const retryAfterMs = list[0] + WINDOW_MS - now; // fallo más antiguo = list[0]
-  return { blocked: true, retryAfterSeconds: Math.max(1, Math.ceil(retryAfterMs / 1000)) };
+export async function checkLoginThrottle(
+  key: string,
+): Promise<{ blocked: boolean; retryAfterSeconds: number }> {
+  const { count, resetAt } = await resolveCounter().peek(counterKey(key), WINDOW_MS);
+  if (count <= MAX_FAILURES) return { blocked: false, retryAfterSeconds: 0 };
+  return { blocked: true, retryAfterSeconds: Math.max(1, Math.ceil((resetAt - Date.now()) / 1000)) };
 }
 
 /** Limpia el throttle de la clave (login exitoso). */
-export function clearLoginThrottle(key: string): void {
-  failures.delete(key);
+export async function clearLoginThrottle(key: string): Promise<void> {
+  await resolveCounter().clear(counterKey(key));
 }

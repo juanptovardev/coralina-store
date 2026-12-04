@@ -6,7 +6,7 @@
 
 import { randomBytes, scrypt, timingSafeEqual } from "node:crypto";
 import { promisify } from "node:util";
-import { eq } from "drizzle-orm";
+import { eq, sql, type SQL } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
 
@@ -28,6 +28,33 @@ const DUMMY_HASH =
 
 export type DbUser = typeof users.$inferSelect;
 
+/**
+ * La columna session_version se agrega sola la primera vez (mismo patrón lazy
+ * que ensureMediaTable): evita depender de una migración manual en el servidor.
+ */
+let sessionVersionReady: Promise<void> | null = null;
+
+export function ensureSessionVersionColumn(): Promise<void> {
+  if (!sessionVersionReady) {
+    sessionVersionReady = db
+      .execute(sql`alter table users add column if not exists session_version integer not null default 0`)
+      .then(() => undefined)
+      .catch((error) => {
+        sessionVersionReady = null;
+        throw error;
+      });
+  }
+  return sessionVersionReady;
+}
+
+/**
+ * Sube la versión de sesión del usuario: sus cookies emitidas dejan de validar.
+ * Se hace en el mismo UPDATE que el cambio de credencial o de permisos.
+ */
+export function sessionVersionBump(): SQL {
+  return sql`${users.sessionVersion} + 1`;
+}
+
 export async function hashPassword(pw: string): Promise<string> {
   const salt = randomBytes(SALT_BYTES);
   const key = await scryptAsync(pw, salt, KEY_LEN);
@@ -46,6 +73,7 @@ export async function verifyPassword(pw: string, stored: string): Promise<boolea
 }
 
 export async function findUserByEmail(email: string): Promise<DbUser | null> {
+  await ensureSessionVersionColumn();
   const rows = await db.select().from(users).where(eq(users.email, email)).limit(1);
   return rows[0] ?? null;
 }

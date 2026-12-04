@@ -1,11 +1,23 @@
 import { NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { and, eq } from "drizzle-orm";
 import { db } from "@/db";
 import { users } from "@/db/schema";
-import { getSessionRole, getSessionEmail, type SessionRole } from "@/lib/session-role";
+import {
+  getSessionRole,
+  getSessionIdentity,
+  encodeSessionIdentity,
+  type SessionRole,
+} from "@/lib/session-role";
+import { encodeRole } from "@/lib/session-sign";
 import { getProfileByEmail, getOrdersForEmail, updateProfileByEmail } from "@/lib/mi-cuenta";
 import { validateProfile, validatePasswordChange, type ProfileInput } from "@/lib/validate-profile";
-import { findUserByEmail, hashPassword, verifyPassword } from "@/lib/users";
+import {
+  findUserByEmail,
+  hashPassword,
+  verifyPassword,
+  sessionVersionBump,
+} from "@/lib/users";
 import { checkLoginThrottle, clearLoginThrottle, registerLoginFailure } from "@/lib/login-throttle";
 import { RATE_LIMIT_ERROR } from "@/lib/rate-limit";
 import { recordAudit } from "@/lib/audit";
@@ -23,11 +35,14 @@ type Session = { role: SessionRole; email: string };
 async function currentSession(): Promise<Session | null> {
   const role = await getSessionRole();
   if (!role) return null;
-  const email = await getSessionEmail();
-  if (!email) return null;
-  const user = await findUserByEmail(email);
+  const identity = await getSessionIdentity();
+  if (!identity) return null;
+  const user = await findUserByEmail(identity.email);
   if (!user || !user.active || user.role !== role) return null;
-  return { role, email };
+  // En producción la versión manda: si subió (cambio de clave o de rol), la sesión
+  // emitida queda revocada. En dev la cookie va en plano y no lleva versión.
+  if (process.env.NODE_ENV === "production" && user.sessionVersion !== identity.version) return null;
+  return { role, email: identity.email };
 }
 
 function unauthorized() {
@@ -121,7 +136,7 @@ export async function POST(req: Request) {
   }
 
   const throttleKey = `pwd:${session.email}`;
-  const throttle = checkLoginThrottle(throttleKey);
+  const throttle = await checkLoginThrottle(throttleKey);
   if (throttle.blocked) {
     return NextResponse.json(
       { ok: false, error: RATE_LIMIT_ERROR },
@@ -140,7 +155,7 @@ export async function POST(req: Request) {
       currentOk = false;
     }
     if (!currentOk) {
-      registerLoginFailure(throttleKey);
+      await registerLoginFailure(throttleKey);
       return NextResponse.json(
         { ok: false, code: "invalid_current_password", error: "No pudimos validar la contraseña actual." },
         { status: 401 },
@@ -152,7 +167,7 @@ export async function POST(req: Request) {
       .update(users)
       .set({ passwordHash })
       .where(and(eq(users.id, user.id), eq(users.email, session.email)));
-    clearLoginThrottle(throttleKey);
+    await clearLoginThrottle(throttleKey);
 
     await auditBestEffort({
       actor: { name: session.email, role: session.role, canHardDelete: false, canPurgeAudit: false },

@@ -1,7 +1,10 @@
 import { cookies } from "next/headers";
-import { decodeRole, encodeRole } from "./session-sign";
+import { decodeRole, decodeSession, encodeRole } from "./session-sign";
 
 export type SessionRole = "admin" | "asesor" | "cliente";
+
+// Identidad de la sesión: email + versión de sesión (para revocar por sessionVersion).
+export type SessionIdentity = { email: string; version: number };
 
 // Formato básico local@dominio.tld. La identidad guardada SIEMPRE viene
 // normalizada (trim+lowercase) al emitirse en /api/mi-cuenta/session.
@@ -22,25 +25,41 @@ export async function getSessionRole(): Promise<SessionRole | null> {
 }
 
 /**
- * Email de la sesión, leído de la cookie `coralina_identity` (firmada con el
- * mismo HMAC que el rol). La emite /api/mi-cuenta/session SOLO tras verificar
- * la contraseña de la cuenta; así el email nunca llega por el body de las
+ * Decodifica la cookie de identidad `coralina_identity` (firmada con el mismo
+ * HMAC que el rol) y devuelve email + versión de sesión. null si falta o es inválida.
+ */
+export async function decodeSessionIdentity(
+  raw: string | undefined | null,
+): Promise<SessionIdentity | null> {
+  if (!raw) return null;
+  const payload = await decodeSession(raw);
+  if (!payload) return null;
+  const email = payload.role.trim().toLowerCase();
+  if (email.length === 0 || email.length > 254 || !EMAIL_RE.test(email)) return null;
+  return { email, version: payload.version };
+}
+
+/**
+ * Email de la sesión. La emite /api/mi-cuenta/session SOLO tras verificar la
+ * contraseña de la cuenta; así el email nunca llega por el body de las
  * acciones de /api/mi-cuenta. null si falta o es inválida (fail-closed).
  */
 export async function getSessionEmail(): Promise<string | null> {
+  const identity = await getSessionIdentity();
+  return identity ? identity.email : null;
+}
+
+/** Identidad completa (email + versión) de la cookie de identidad. */
+export async function getSessionIdentity(): Promise<SessionIdentity | null> {
   try {
     const raw = (await cookies()).get("coralina_identity")?.value;
-    const value = await decodeRole(raw);
-    if (!value) return null;
-    const email = value.trim().toLowerCase();
-    if (email.length === 0 || email.length > 254 || !EMAIL_RE.test(email)) return null;
-    return email;
+    return await decodeSessionIdentity(raw);
   } catch {
     return null;
   }
 }
 
-/** Codifica el email para la cookie de identidad (firmada en prod). */
-export async function encodeSessionIdentity(email: string): Promise<string> {
-  return encodeRole(email.trim().toLowerCase());
+/** Codifica email + versión para la cookie de identidad (firmada en prod). */
+export async function encodeSessionIdentity(email: string, version: number): Promise<string> {
+  return encodeRole(email.trim().toLowerCase(), version);
 }

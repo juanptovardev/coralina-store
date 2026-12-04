@@ -5,7 +5,7 @@ import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { getActor } from "@/lib/session";
 import { getSessionEmail } from "@/lib/session-role";
 import { recordAudit } from "@/lib/audit";
-import { findUserByEmail, hashPassword } from "@/lib/users";
+import { findUserByEmail, hashPassword, ensureSessionVersionColumn, sessionVersionBump } from "@/lib/users";
 import {
   generateTemporaryPassword,
   validateCreateUser,
@@ -28,6 +28,7 @@ export async function GET(req: Request) {
   if (actor.role !== "admin") {
     return NextResponse.json({ ok: false, error: NOT_ADMIN_ERROR }, { status: 403 });
   }
+  await ensureSessionVersionColumn();
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") ?? "").trim();
 
@@ -68,6 +69,7 @@ export async function POST(req: Request) {
   if (actor.role !== "admin") {
     return NextResponse.json({ ok: false, error: NOT_ADMIN_ERROR }, { status: 403 });
   }
+  await ensureSessionVersionColumn();
 
   const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const action = typeof body?.action === "string" ? body.action : "";
@@ -144,6 +146,8 @@ async function updateUser(body: Record<string, unknown>, actor: Actor, actorEmai
 
   const nextName = check.data.name ?? target.name;
   const nextRole = check.data.role ?? target.role;
+  // Un cambio de rol es un cambio de permisos: sube la versión para matar sus sesiones.
+  const roleChanged = nextRole !== target.role;
 
   // Guard: el actor no puede quitarse a sí mismo el rol admin.
   if (actorEmail && target.email === actorEmail && nextRole !== "admin") {
@@ -159,7 +163,14 @@ async function updateUser(body: Record<string, unknown>, actor: Actor, actorEmai
     }
   }
 
-  await db.update(users).set({ name: nextName, role: nextRole }).where(eq(users.id, id));
+  await db
+    .update(users)
+    .set({
+      name: nextName,
+      role: nextRole,
+      ...(roleChanged ? { sessionVersion: sessionVersionBump() } : {}),
+    })
+    .where(eq(users.id, id));
   await recordAudit({
     actor,
     module: "usuarios",
@@ -181,7 +192,11 @@ async function resetPassword(body: Record<string, unknown>, actor: Actor) {
 
   const password = generateTemporaryPassword();
   const passwordHash = await hashPassword(password);
-  await db.update(users).set({ passwordHash }).where(eq(users.id, id));
+  // La clave cambia: la versión sube en el mismo UPDATE y sus sesiones mueren.
+  await db
+    .update(users)
+    .set({ passwordHash, sessionVersion: sessionVersionBump() })
+    .where(eq(users.id, id));
 
   await recordAudit({
     actor,
@@ -214,7 +229,13 @@ async function setActive(body: Record<string, unknown>, actor: Actor, actorEmail
     }
   }
 
-  await db.update(users).set({ active }).where(eq(users.id, id));
+  // Activar o desactivar cambia el estado de la cuenta: la versión sube y sus
+  // sesiones emitted quedan revocadas (la de una cuenta desactivada, además,
+  // muere por el chequeo de active).
+  await db
+    .update(users)
+    .set({ active, sessionVersion: sessionVersionBump() })
+    .where(eq(users.id, id));
   await recordAudit({
     actor,
     module: "usuarios",

@@ -1,4 +1,7 @@
-// Tests unitarios del throttle de login. Correr: bun qa/login-throttle.test.ts
+// Tests del throttle de login sobre el contador compartido.
+// Correr: bun qa/login-throttle.test.ts
+process.env.RATE_LIMIT_STORE = "memory";
+
 import {
   checkLoginThrottle,
   registerLoginFailure,
@@ -17,30 +20,30 @@ const ok = (name: string, cond: boolean) => {
   }
 };
 
-console.log("— (a) 5 fallos no bloquean —");
+console.log("(a) 5 fallos no bloquean");
 const kA = "a@coralina.com|10.0.0.1";
-for (let i = 0; i < 5; i++) registerLoginFailure(kA);
-ok("5 fallos → no bloqueado", checkLoginThrottle(kA).blocked === false);
+for (let i = 0; i < 5; i++) await registerLoginFailure(kA);
+ok("5 fallos no bloquean", (await checkLoginThrottle(kA)).blocked === false);
 
-console.log("— (b) el 6º fallo bloquea con retryAfterSeconds > 0 —");
-registerLoginFailure(kA);
-const blocked = checkLoginThrottle(kA);
-ok("6º fallo → bloqueado", blocked.blocked === true);
+console.log("(b) el 6to fallo bloquea con retryAfterSeconds > 0");
+await registerLoginFailure(kA);
+const blocked = await checkLoginThrottle(kA);
+ok("el 6to fallo bloquea", blocked.blocked === true);
 ok("retryAfterSeconds > 0 al bloquear", blocked.retryAfterSeconds > 0);
 
-console.log("— (e) retryAfterSeconds ≤ 900 (15 min) —");
-ok("retryAfterSeconds ≤ 900", blocked.retryAfterSeconds <= 900);
+console.log("(c) retryAfterSeconds <= 900 (15 min)");
+ok("retryAfterSeconds <= 900", blocked.retryAfterSeconds <= 900);
 
-console.log("— (c) clear() permite de nuevo —");
-clearLoginThrottle(kA);
-ok("tras clear() → no bloqueado", checkLoginThrottle(kA).blocked === false);
+console.log("(d) clear() permite de nuevo");
+await clearLoginThrottle(kA);
+ok("tras clear() no bloquea", (await checkLoginThrottle(kA)).blocked === false);
 
-console.log("— (d) claves distintas no se afectan —");
+console.log("(e) claves distintas no se afectan");
 const kBlocked = "bloqueado@coralina.com|10.0.0.2";
 const kClean = "limpio@coralina.com|10.0.0.3";
-for (let i = 0; i < 6; i++) registerLoginFailure(kBlocked);
-ok("clave con 6 fallos → bloqueada", checkLoginThrottle(kBlocked).blocked === true);
-ok("clave distinta → no afectada", checkLoginThrottle(kClean).blocked === false);
+for (let i = 0; i < 6; i++) await registerLoginFailure(kBlocked);
+ok("clave con 6 fallos bloquea", (await checkLoginThrottle(kBlocked)).blocked === true);
+ok("clave distinta no se afecta", (await checkLoginThrottle(kClean)).blocked === false);
 
 console.log(`\n${pass} pass / ${fail} fail`);
 if (fail > 0) process.exitCode = 1;

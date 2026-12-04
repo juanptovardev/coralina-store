@@ -1,6 +1,8 @@
-// Rate limiter en memoria (sin deps) para los POST públicos de la tienda.
-// Ventana fija: max WINDOW_MS requests por IP. No es distribuido (multi-instancia
-// requiere store externo); para una sola instancia Next es suficiente.
+// Rate limiter para los POST públicos de la tienda. El conteo vive en un
+// contador compartido (Postgres en producción), así el límite vale entre
+// instancias y no en un Map por proceso.
+
+import { resolveCounter } from "./rate-limit-store";
 
 const IS_PROD = process.env.NODE_ENV === "production";
 const TRUST_PROXY = process.env.TRUST_PROXY === "1";
@@ -10,9 +12,6 @@ const ALLOW_LOCAL = process.env.RATE_LIMIT_ALLOW_LOCAL === "1";
 // Clamps: valores inválidos/negativos no deben desactivar el limitador.
 const WINDOW_MS = Math.max(1000, Number(process.env.RATE_LIMIT_WINDOW_MS) || 60_000);
 const MAX_REQUESTS = Math.max(1, Number(process.env.RATE_LIMIT_MAX) || 30);
-const MAX_TRACKED_IPS = 1000;
-
-const hits = new Map<string, number[]>();
 
 // Validación de forma: solo aceptamos un header de proxy si PARECE una IP.
 // (Aun así, TRUST_PROXY=1 asume que el proxy SOBREESCRIBE x-real-ip/x-forwarded-for;
@@ -46,26 +45,13 @@ export function clientIp(req: Request): string {
 }
 
 /** true = permitido, false = excedió el límite (429). */
-export function rateLimit(ip: string): boolean {
+export async function rateLimit(ip: string): Promise<boolean> {
   // Loopback exento solo en dev (QA/smoke local) o con opt-in explícito
   // RATE_LIMIT_ALLOW_LOCAL=1. En producción sin opt-in NO se exime (fail-closed):
   // así un `x-real-ip: 127.0.0.1` falsificado no evade el límite.
   if ((!IS_PROD || ALLOW_LOCAL) && (ip === "127.0.0.1" || ip === "::1" || ip === "local")) return true;
-  const now = Date.now();
-  const list = (hits.get(ip) ?? []).filter((t) => now - t < WINDOW_MS);
-  if (list.length >= MAX_REQUESTS) {
-    hits.set(ip, list);
-    return false;
-  }
-  list.push(now);
-  hits.set(ip, list);
-  // Cota de memoria dura: desaloja las IPs más antiguas (orden de inserción del Map).
-  while (hits.size > MAX_TRACKED_IPS) {
-    const oldest = hits.keys().next().value as string | undefined;
-    if (oldest === undefined) break;
-    hits.delete(oldest);
-  }
-  return true;
+  const { count } = await resolveCounter().hit(`ip:${ip}`, WINDOW_MS);
+  return count <= MAX_REQUESTS;
 }
 
 export const RATE_LIMIT_ERROR = "Demasiadas solicitudes. Intenta de nuevo más tarde.";

@@ -10,7 +10,7 @@ export async function POST(req: Request) {
   if (securityError) {
     return NextResponse.json({ error: securityError.error }, { status: securityError.status });
   }
-  if (!rateLimit(clientIp(req))) {
+  if (!(await rateLimit(clientIp(req)))) {
     return NextResponse.json(
       { error: RATE_LIMIT_ERROR },
       { status: 429, headers: { "Retry-After": RATE_LIMIT_RETRY_AFTER } },

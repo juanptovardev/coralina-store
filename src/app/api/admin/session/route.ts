@@ -19,13 +19,18 @@ export async function GET() {
   // getActor() sigue estricto admin|asesor (defensa en profundidad de /api/admin/*):
   // el cliente solo necesita confirmar que su sesión (T2) es válida.
   if (role === "cliente") return NextResponse.json({ role: "cliente" });
-  return NextResponse.json(await getActor());
+  // Una sesión revocada (versión desfasada) no es una sesión: se responde sin actor.
+  try {
+    return NextResponse.json(await getActor());
+  } catch {
+    return NextResponse.json({ role: null });
+  }
 }
 
 export async function POST(req: Request) {
   // Boundary sensible (credencial): limita el brute-force aunque esté exento del gate admin.
   const ip = clientIp(req);
-  if (!rateLimit(ip)) {
+  if (!(await rateLimit(ip))) {
     return NextResponse.json(
       { ok: false, error: RATE_LIMIT_ERROR },
       { status: 429, headers: { "Retry-After": RATE_LIMIT_RETRY_AFTER } },
@@ -43,7 +48,7 @@ export async function POST(req: Request) {
 
   // Throttle por cuenta (email|ip): 6+ fallos en 15 min → 429 antes de tocar scrypt.
   const throttleKey = `${email}|${ip}`;
-  const throttle = checkLoginThrottle(throttleKey);
+  const throttle = await checkLoginThrottle(throttleKey);
   if (throttle.blocked) {
     return NextResponse.json(
       { ok: false, error: RATE_LIMIT_ERROR },
@@ -63,7 +68,7 @@ export async function POST(req: Request) {
     console.error("[session] lookup de usuario falló:", e);
   }
   if (!(await checkEmailLogin(user, body?.password ?? ""))) {
-    registerLoginFailure(throttleKey);
+    await registerLoginFailure(throttleKey);
     return NextResponse.json({ ok: false, error: "Credenciales inválidas." }, { status: 401 });
   }
 
@@ -75,11 +80,12 @@ export async function POST(req: Request) {
   // El rol se deriva SIEMPRE de la fila users (nunca del body ni por clave compartida).
   const role = user!.role;
   const actor: Actor = actorForRole(role);
-  clearLoginThrottle(throttleKey);
+  await clearLoginThrottle(throttleKey);
 
   const store = await cookies();
   // En producción se firma la cookie (HMAC) para que no sea falsificable.
-  const value = await encodeRole(role);
+  // La versión viaja en el token: si sube en la fila, esta cookie deja de validar.
+  const value = await encodeRole(role, user!.sessionVersion);
   const cookieAttrs = {
     httpOnly: true,
     sameSite: "lax" as const,
@@ -90,7 +96,7 @@ export async function POST(req: Request) {
   store.set("coralina_role", value, cookieAttrs);
   // Identidad firmada del actor (email): la usa /api/admin/users para los guards
   // de "no puedo quitarme/borrarme a mí mismo". Mismos atributos que el rol.
-  store.set("coralina_identity", await encodeSessionIdentity(user!.email), cookieAttrs);
+  store.set("coralina_identity", await encodeSessionIdentity(user!.email, user!.sessionVersion), cookieAttrs);
 
   // Best-effort: registrar el último login. No rompe el login si la DB falla.
   await touchLastLogin(user!.id);

@@ -22,7 +22,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: securityError.error }, { status: securityError.status });
   }
   const ip = clientIp(req);
-  if (!rateLimit(ip)) {
+  if (!(await rateLimit(ip))) {
     return NextResponse.json(
       { ok: false, error: RATE_LIMIT_ERROR },
       { status: 429, headers: { "Retry-After": RATE_LIMIT_RETRY_AFTER } },
@@ -43,7 +43,7 @@ export async function POST(req: Request) {
   }
 
   const throttleKey = `bind:${email}|${ip}`;
-  const throttle = checkLoginThrottle(throttleKey);
+  const throttle = await checkLoginThrottle(throttleKey);
   if (throttle.blocked) {
     return NextResponse.json(
       { ok: false, error: RATE_LIMIT_ERROR },
@@ -61,13 +61,14 @@ export async function POST(req: Request) {
   // checkEmailLogin quema scrypt en todos los caminos (timing uniforme).
   const ok = (await checkEmailLogin(user, password)) && user !== null && user.active && user.role === role;
   if (!ok) {
-    registerLoginFailure(throttleKey);
+    await registerLoginFailure(throttleKey);
     return NextResponse.json({ ok: false, error: "No pudimos verificar la cuenta." }, { status: 401 });
   }
 
-  clearLoginThrottle(throttleKey);
+  await clearLoginThrottle(throttleKey);
   const store = await cookies();
-  store.set("coralina_identity", await encodeSessionIdentity(email), {
+  // La identidad lleva la versión de la fila: si sube, esta cookie deja de validar.
+  store.set("coralina_identity", await encodeSessionIdentity(email, user!.sessionVersion), {
     httpOnly: true,
     sameSite: "lax",
     secure: process.env.NODE_ENV === "production",
