@@ -43,11 +43,18 @@ No abras issues publicos con un detalle explotable.
 
 ## Limites conocidos
 
-- Rate limit y login throttle en memoria: por instancia, no distribuidos.
-- Sin CSP con nonce.
-- Cambiar la clave de un usuario no invalida al instante las sesiones ya emitidas.
-- Sin verificacion de correo: el registro exige intervencion humana si el correo ya tiene historial de invitado.
-- Sin 2FA.
+- Rate limit y login throttle comparten contador en Postgres; si la base no responde, el
+  sistema degrada a memoria por instancia y lo registra en consola (fail-open acotado).
+- CSP con nonce por respuesta y `strict-dynamic`; no hay reporte de violaciones (no se
+  envia a un colector externo).
+- Cambiar la clave invalida las sesiones al instante porque el token lleva la version de
+  sesion; no existe tabla de sesiones individuales revocables una por una.
+- Verificacion de correo obligatoria para cuentas nuevas; las cuentas anteriores sin fila
+  de estado se consideran verificadas. Si la consulta de estado falla, el login continua.
+- 2FA TOTP disponible para admin y asesor; es opcional y se gestiona desde Personas.
 - Sin WAF propio (se depende de Vercel).
+- `npm audit` reporta 6 avisos (5 moderados, 1 alto) en dependencias transitivas de
+  `drizzle-kit` y `next`. Corregirlos exige cambios major (Next 16 y drizzle-kit) que
+  romperian la app; se revisan en una ronda aparte.
 
 Estos limites estan anotados en el README y en `docs/engineering/ESTADO_ORQUESTACION.md`.

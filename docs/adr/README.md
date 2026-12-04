@@ -55,3 +55,33 @@ Registro corto de decisiones ya tomadas y en produccion. Formato: contexto, deci
 **Contexto:** varios endpoints leian `req.json()` sin exigir `Content-Type`, lo que permite que un `fetch` cross-origin con `text/plain` escriba sin preflight. Tampoco habia validacion de origen ni limites tempranos de tamano.
 **Decision:** `src/lib/request-security.ts` centraliza el control y `src/middleware.ts` lo aplica a todo metodo inseguro bajo `/api/admin/*`, y cada endpoint publico lo llama por su cuenta. Se rechaza `Sec-Fetch-Site: cross-site`, se exige que el `Origin` coincida con el host de la peticion cuando viene, se exige `application/json` y se corta por `Content-Length` antes de leer el cuerpo. No se abre CORS en ningun endpoint: no hay `Access-Control-Allow-Origin`.
 **Consecuencia:** una escritura desde otro sitio se rechaza con 403 antes de tocar la base. Un cliente sin `Origin` (curl, scripts) sigue funcionando. Un `Content-Length` pequeno miente, por eso el limite es una defensa y no una garantia: el limite real de tamano se aplica en el proxy o en Vercel.
+
+## ADR-0010: sesiones revocables por version
+
+**Contexto:** cambiar la clave, desactivar una cuenta o bajarle el rol no cortaba las sesiones ya emitidas: la cookie seguia siendo valida hasta vencer.
+**Decision:** la tabla `users` gana `session_version` (entero, 0 por defecto). El token pasa a `<rol>.<version>.<expiracion unix>.<hmac>`; `getActor()` compara en produccion la version del token contra la de la base y rechaza si difieren. Reset de clave, cambio de rol, activacion o desactivacion y cambio de clave del cliente incrementan la version, lo que invalida todas las sesiones previas de esa cuenta.
+**Consecuencia:** revocar acceso es inmediato (siguiente peticion). La identidad de cliente (`/mi-cuenta`) lleva la misma version. Costo: una lectura extra de `users` por peticion administrativa, resuelta con el pool existente.
+
+## ADR-0011: rate limit compartido en Postgres
+
+**Contexto:** los contadores vivian en memoria por instancia; en serverless cada worker tenia su propio cubo y el limite real era N veces el configurado.
+**Decision:** `src/lib/rate-limit-store.ts` define un contador con dos implementaciones: memoria (desarrollo y tests) y Postgres (`rate_limits`: clave, inicio de ventana, conteo) con upsert atomico y tabla creada de forma perezosa. En produccion se usa Postgres cuando existe `DATABASE_URL`, con cache de 1 segundo por clave para no escribir en cada peticion y caida a memoria con aviso si la base falla. `RATE_LIMIT_STORE=memory` permite forzar memoria.
+**Consecuencia:** el limite es el mismo en todas las instancias. Si Postgres no responde, el sistema degrada a memoria en vez de dejar pasar todo (fail-open acotado y avisado).
+
+## ADR-0012: segundo factor TOTP para admin y asesor
+
+**Contexto:** una clave filtrada daba acceso total al panel; no habia segundo factor.
+**Decision:** tabla `user_totp` (usuario, secreto base32, habilitado) creada de forma perezosa. `src/lib/totp.ts` implementa TOTP RFC 6238 con HMAC-SHA1, 6 digitos, periodo 30 s y ventana de mas o menos 30 s, comparando con tiempo constante. El login de admin y asesor pide `totp` cuando la cuenta lo tiene activo: sin codigo responde 401 `totp_required`, con codigo invalido 401 `totp_invalid`, ambos contados por el throttle. El enrolado se hace desde Personas: `totp_setup` devuelve secreto y URL `otpauth`, `totp_enable` confirma con un codigo, `totp_disable` exige codigo. Solo admin puede gestionarlo y todo queda auditado.
+**Consecuencia:** una clave robada no basta para entrar al panel. Quien pierda el dispositivo necesita que un admin le desactive el 2FA.
+
+## ADR-0013: verificacion de correo con token de un solo uso
+
+**Contexto:** el registro creaba la cuenta y la dejaba logueada sin probar que el correo fuera de quien se registraba.
+**Decision:** tablas `user_email_status` y `email_tokens` (solo se guarda el hash SHA-256 del token, con vencimiento de 24 h). El registro ya no emite sesion: crea la cuenta, genera el token y responde 202 con `verifyPending`. Si existe `RESEND_API_KEY` envia el enlace por Resend; sin proveedor devuelve `verifyLink` para uso manual. El login rechaza con 403 `email_unverified` mientras la cuenta no confirme. `/verify-email` consume el token, marca la cuenta y emite la sesion. Las cuentas anteriores sin fila de estado quedan verificadas por defecto, para no bloquear a nadie.
+**Consecuencia:** un correo ajeno no se puede reclamar sin acceso al buzon. Riesgo aceptado: si la consulta de estado falla, el login continua y solo lo registra en consola.
+
+## ADR-0014: CSP con nonce por respuesta
+
+**Contexto:** el CSP permitia `script-src 'unsafe-inline'`, lo que anula buena parte de la proteccion contra inyeccion de scripts.
+**Decision:** el middleware genera un nonce por peticion, lo publica en `x-nonce` y `Content-Security-Policy` en la peticion (Next firma sus scripts con el) y emite el mismo header en la respuesta con `script-src 'self' 'nonce-...' 'strict-dynamic'`. El CSP se elimino de `next.config.ts` para no duplicar cabeceras. El matcher cubre paginas y APIs, salvo estaticos, imagenes de marca y uploads.
+**Consecuencia:** un script inline sin nonce no se ejecuta. Si una pagina rompe por CSP, el sintoma es contenido que no hidrata; se verifica con navegador real en cada despliegue.

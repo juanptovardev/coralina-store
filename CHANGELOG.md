@@ -2,6 +2,31 @@
 
 Formato basado en Keep a Changelog. Versionado semantico una vez exista release publico.
 
+## 0.8.0 - 2026-12-04 (sin release publico)
+
+### Added
+
+- Sesiones revocables por version: cambiar clave, rol o estado invalida al instante las
+  sesiones emitidas (`users.session_version`).
+- Rate limit compartido en Postgres (`rate_limits`), con cache de 1 s y caida a memoria
+  avisada si la base falla. El limite de 30 por minuto ahora es real entre instancias.
+- Segundo factor TOTP para admin y asesor, con enrolado y desactivacion desde Personas.
+- Verificacion de correo con token de un solo uso (hash SHA-256, 24 h) y pagina
+  `/verify-email`; envio por Resend si existe `RESEND_API_KEY`.
+- CSP con nonce por respuesta y `strict-dynamic`; el CSP deja de permitir scripts inline
+  sin nonce.
+
+### Changed
+
+- El registro ya no inicia sesion: responde 202 y exige confirmar el correo.
+- `rateLimit()` y `checkLoginThrottle()` son asincronas y escriben en el contador compartido.
+
+### Fixed
+
+- Tres llamadas al limitador sin `await` que lo dejaban inactivo.
+- Una sesion revocada devolvia 500 en las APIs administrativas y en el layout del panel;
+  ahora responde 401 y redirige a /login.
+
 ## 0.7.0 - 2026-11-24 (sin release publico)
 
 ### Added

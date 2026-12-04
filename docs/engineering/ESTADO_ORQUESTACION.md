@@ -104,3 +104,24 @@ Expand-Archive "_archive\2026-11-23\coralina-v1-a-v5-src-2026-11-23.zip" -Destin
   `media_assets` de Postgres cuando el token no existe. Verificado en produccion: un JPG
   de 2.529.620 B subio por el panel y quedo como WebP de 221.118 B (91 % de ahorro),
   2200 x 1228 px, servido por CDN con cache publico.
+
+## 2026-12-04 - Deuda de seguridad cerrada
+
+- Sesiones revocables: `users.session_version` viaja en el token y se compara en cada
+  peticion; reset de clave, cambio de rol y activacion o desactivacion incrementan la
+  version. Verificado en produccion: con la cookie vieja la API responde 401 y el panel
+  redirige a /login.
+- Rate limit compartido en Postgres (`rate_limits`) con cache de 1 s y caida a memoria
+  avisada. Verificado: 45 peticiones seguidas al carrito dieron 30 permitidas y 15 con 429.
+- 2FA TOTP para admin y asesor, enrolado desde Personas con secreto, URL `otpauth` y
+  confirmacion por codigo. Sin codigo el login responde `totp_required`.
+- Verificacion de correo: el registro responde 202, no emite sesion y envia un enlace de
+  un solo uso (24 h). `/verify-email` confirma y emite la sesion; sin `RESEND_API_KEY` el
+  enlace se devuelve para uso manual.
+- CSP con nonce por respuesta y `strict-dynamic`; el CSP de `next.config.ts` se elimino
+  para no duplicar cabeceras. Verificado con navegador real: la tienda y el panel cargan
+  sin errores de consola.
+- Riesgo aceptado: `npm audit` deja 6 avisos transitivos (5 moderados, 1 alto) que exigen
+  Next 16 y drizzle-kit major. No se fuerzan para no romper la app.
+- Deuda menor anotada: las rutas administrativas que llaman `getActor()` sin catch
+  responden 500 (fail-closed) ante una sesion revocada, en vez de 401.
