@@ -22,8 +22,12 @@ function isUniqueViolation(e: unknown): boolean {
 }
 
 // GET /api/admin/users?q=  → lista de cuentas + datos de envío (por email) + nº pedidos.
-// El gate de rol admin|asesor vive en el middleware (deny-by-default /api/admin/*).
+// Las cuentas administrativas solo las enumera admin; asesor usa /api/admin/customers.
 export async function GET(req: Request) {
+  const actor = await getActor();
+  if (actor.role !== "admin") {
+    return NextResponse.json({ ok: false, error: NOT_ADMIN_ERROR }, { status: 403 });
+  }
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") ?? "").trim();
 

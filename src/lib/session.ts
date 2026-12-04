@@ -1,5 +1,7 @@
 import { cookies } from "next/headers";
 import { decodeRole } from "./session-sign";
+import { getSessionEmail } from "./session-role";
+import { findUserByEmail } from "./users";
 
 export type Role = "admin" | "asesor" | "cliente";
 
@@ -27,6 +29,17 @@ export async function getActor(): Promise<Actor> {
   if (decoded !== "admin" && decoded !== "asesor") {
     throw new ForbiddenError("Sesión inválida o ausente.");
   }
+
+  if (process.env.NODE_ENV === "production") {
+    const email = await getSessionEmail();
+    if (!email) throw new ForbiddenError("Sesión inválida o ausente.");
+    const user = await findUserByEmail(email);
+    if (!user || !user.active || user.role !== decoded) {
+      throw new ForbiddenError("Sesión inválida o ausente.");
+    }
+    return { ...actorForRole(user.role), name: user.name };
+  }
+
   return actorForRole(decoded);
 }
 

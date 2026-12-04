@@ -55,7 +55,7 @@ export function Checkout() {
     setError("");
     setPlacing(true);
     if (!idempotencyKeyRef.current) {
-      idempotencyKeyRef.current = Date.now() + "-" + Math.random().toString(36).slice(2, 10);
+      idempotencyKeyRef.current = crypto.randomUUID();
     }
 
     try {

@@ -1,5 +1,6 @@
 import { db } from "@/db";
 import {
+  customers,
   inventoryLevels,
   orderItems,
   orders,
@@ -106,11 +107,16 @@ export async function createOrder(
   const idempotencyKey = input.idempotencyKey?.trim() || null;
   if (idempotencyKey) {
     const [existing] = await db
-      .select({ id: orders.id, displayId: orders.displayId })
+      .select({ id: orders.id, displayId: orders.displayId, customerEmail: customers.email })
       .from(orders)
+      .leftJoin(customers, eq(orders.customerId, customers.id))
       .where(eq(orders.idempotencyKey, idempotencyKey))
       .limit(1);
     if (existing) {
+      const email = input.customer?.email.trim().toLowerCase();
+      if (input.source === "web" && email && existing.customerEmail !== email) {
+        return { ok: false, code: "idempotency_conflict", error: "No pudimos reintentar este pedido. Recarga la página." };
+      }
       return { ok: true, orderId: existing.id, displayId: existing.displayId };
     }
   }
@@ -122,9 +128,9 @@ export async function createOrder(
 
   let customerId = input.customerId;
   if (!customerId && input.customer) {
-    // Upsert atómico compartido con el perfil de /mi-cuenta. En checkout los
-    // campos vacíos conservan el valor previo (no se borran datos de contacto).
-    customerId = await upsertCustomerByEmail(input.customer);
+    // Un checkout anónimo puede crear una ficha nueva, pero nunca sobrescribir
+    // los datos maestros de un cliente existente. El pedido manual sí puede actualizarlos.
+    customerId = await upsertCustomerByEmail(input.customer, { updateExisting: input.source !== "web" });
   }
   if (!customerId) return { ok: false, error: "Falta el cliente del pedido." };
 

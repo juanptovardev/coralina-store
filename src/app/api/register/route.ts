@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
+import { eq } from "drizzle-orm";
 import { db } from "@/db";
-import { users } from "@/db/schema";
+import { customers, users } from "@/db/schema";
 import { clientIp, rateLimit, RATE_LIMIT_ERROR, RATE_LIMIT_RETRY_AFTER } from "@/lib/rate-limit";
 import { findUserByEmail, hashPassword } from "@/lib/users";
 import { encodeRole } from "@/lib/session-sign";
-import { validateRegistration, type RegisterInput } from "@/lib/validate-register";
+import { registrationConflict, validateRegistration, type RegisterInput } from "@/lib/validate-register";
+import { requestSecurityError } from "@/lib/request-security";
 import { recordAudit } from "@/lib/audit";
 
 const DUPLICATE_ERROR = "Ya existe una cuenta con ese email.";
@@ -16,11 +18,15 @@ function isUniqueViolation(e: unknown): boolean {
   return typeof e === "object" && e !== null && (e as { code?: unknown }).code === "23505";
 }
 
-// Auto-registro público de clientes (T2): cualquier email crea cuenta con rol
-// "cliente" y queda logueado (cookie coralina_role con los mismos atributos que
-// /api/admin/session). Vive FUERA de /api/admin/* → no pasa por el gate del
-// middleware; la protección aquí es rate-limit por IP + validación + unique.
+// Auto-registro público de clientes (T2): un email nuevo crea cuenta con rol
+// "cliente" y queda logueado. Si el email ya tiene historial de invitado, primero
+// exige validación humana para no regalar pedidos y datos de otra persona.
+// Vive FUERA de /api/admin/*: se protege con origen, rate-limit, validación y unique.
 export async function POST(req: Request) {
+  const securityError = requestSecurityError(req, { requireJson: true });
+  if (securityError) {
+    return NextResponse.json({ ok: false, error: securityError.error }, { status: securityError.status });
+  }
   const ip = clientIp(req);
   if (!rateLimit(ip)) {
     return NextResponse.json(
@@ -38,8 +44,26 @@ export async function POST(req: Request) {
   const { name, email, password } = check.data;
 
   try {
-    if (await findUserByEmail(email)) {
+    const [existingCustomer] = await db
+      .select({ id: customers.id })
+      .from(customers)
+      .where(eq(customers.email, email))
+      .limit(1);
+    const conflict = registrationConflict({
+      userExists: Boolean(await findUserByEmail(email)),
+      customerExists: Boolean(existingCustomer),
+    });
+    if (conflict === "duplicate") {
       return NextResponse.json({ ok: false, error: DUPLICATE_ERROR }, { status: 409 });
+    }
+    if (conflict === "verify_email") {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: "Este correo necesita validación antes de crear la cuenta. Escríbenos por WhatsApp al 315 000 0855.",
+        },
+        { status: 409 },
+      );
     }
     const passwordHash = await hashPassword(password);
     await db.insert(users).values({ email, passwordHash, name, role: "cliente" });

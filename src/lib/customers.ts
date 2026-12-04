@@ -23,7 +23,7 @@ export type CustomerContact = {
  */
 export async function upsertCustomerByEmail(
   customer: CustomerContact,
-  opts: { clearEmpty?: boolean } = {},
+  opts: { clearEmpty?: boolean; updateExisting?: boolean } = {},
   client: DbClient = db,
 ): Promise<number> {
   const email = customer.email.trim().toLowerCase();
@@ -39,16 +39,19 @@ export async function upsertCustomerByEmail(
     })
     .onConflictDoUpdate({
       target: customers.email,
-      set: {
-        name: customer.name,
-        phone: clearEmpty ? (customer.phone ?? "") : customer.phone ? customer.phone : sql`${customers.phone}`,
-        city: clearEmpty ? (customer.city ?? "") : customer.city ? customer.city : sql`${customers.city}`,
-        address: clearEmpty
-          ? (customer.address ?? "")
-          : customer.address
-            ? customer.address
-            : sql`${customers.address}`,
-      },
+      set:
+        opts.updateExisting === false
+          ? { email: sql`${customers.email}` }
+          : {
+              name: customer.name,
+              phone: clearEmpty ? (customer.phone ?? "") : customer.phone ? customer.phone : sql`${customers.phone}`,
+              city: clearEmpty ? (customer.city ?? "") : customer.city ? customer.city : sql`${customers.city}`,
+              address: clearEmpty
+                ? (customer.address ?? "")
+                : customer.address
+                  ? customer.address
+                  : sql`${customers.address}`,
+            },
     })
     .returning({ id: customers.id });
   return row.id;

@@ -18,7 +18,16 @@ export type ValidateRegisterResult =
   | { ok: false; error: string };
 
 // Formato básico local@dominio.tld (el email ya viene normalizado: trim+lowercase).
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+export type RegistrationConflict = "duplicate" | "verify_email" | null;
+
+/** Un email invitado con historial requiere validación humana antes de reclamar esa historia. */
+export function registrationConflict(input: { userExists: boolean; customerExists: boolean }): RegistrationConflict {
+  if (input.userExists) return "duplicate";
+  if (input.customerExists) return "verify_email";
+  return null;
+}
 
 /**
  * Regla única de contraseña (registro y cambio de clave). No recorta: el espacio

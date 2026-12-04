@@ -3,8 +3,13 @@ import { buildCartLines } from "@/lib/orders";
 import { evaluateCart } from "@/lib/promo";
 import { clientIp, rateLimit, RATE_LIMIT_ERROR, RATE_LIMIT_RETRY_AFTER } from "@/lib/rate-limit";
 import { normalizeCartItems } from "@/lib/cart-input";
+import { requestSecurityError } from "@/lib/request-security";
 
 export async function POST(req: Request) {
+  const securityError = requestSecurityError(req, { requireJson: true });
+  if (securityError) {
+    return NextResponse.json({ error: securityError.error }, { status: securityError.status });
+  }
   if (!rateLimit(clientIp(req))) {
     return NextResponse.json(
       { error: RATE_LIMIT_ERROR },

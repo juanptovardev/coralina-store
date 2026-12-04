@@ -133,8 +133,9 @@ curl.exe -s -o NUL -w "%%{http_code}`n" https://coralina-store.vercel.app/login
 
 ## Limitaciones conocidas
 
-- Los uploads de imagenes viven en el filesystem de la app. En serverless eso es
-  efimero y no sobrevive entre instancias. Falta storage externo (S3, R2, Blob).
+- Las imagenes subidas se convierten a WebP en el servidor y se guardan en Vercel Blob
+  cuando existe `BLOB_READ_WRITE_TOKEN`. Sin esa variable quedan en el filesystem de la
+  app, que en serverless es efimero y no sobrevive entre despliegues.
 - El rate limit y el throttle de login estan en memoria: se reinician por instancia.
   Sin Redis o Upstash no hay conteo compartido ni 429 garantizado.
 - Sin CSP con nonce (la app usa `unsafe-inline` para estilos y scripts propios).

@@ -1,17 +1,32 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { decodeRole } from "@/lib/session-sign";
+import {
+  isUnsafeMethod,
+  requestSecurityError,
+  UPLOAD_BODY_LIMIT_BYTES,
+} from "@/lib/request-security";
 
-// Deny-by-default en todo /api/admin/*. La cookie `coralina_role` va FIRMADA (HMAC,
-// ver session-sign.ts) en producción ⇒ no es falsificable. En dev/QA se acepta el
-// valor plano para no romper las suites locales. Definir CORALINA_SESSION_SECRET
-// (o CORALINA_ADMIN_PASSWORD) en prod; sin secreto se usa un default de dev.
-// Única excepción: /api/admin/session (establece la cookie firmada).
-// Next 15: convención `middleware.ts`.
 const PUBLIC_PREFIX = "/api/admin/session";
+const UPLOAD_PREFIX = "/api/admin/uploads";
 
 export async function middleware(req: NextRequest) {
   const { pathname } = req.nextUrl;
-  if (pathname === PUBLIC_PREFIX || pathname.startsWith(PUBLIC_PREFIX + "/")) return NextResponse.next();
+
+  if (isUnsafeMethod(req.method)) {
+    const isUpload = pathname === UPLOAD_PREFIX || pathname.startsWith(`${UPLOAD_PREFIX}/`);
+    const securityError = requestSecurityError(req, {
+      requireJson: req.method !== "DELETE" && !isUpload,
+      maxBytes: isUpload ? UPLOAD_BODY_LIMIT_BYTES : undefined,
+    });
+    if (securityError) {
+      return NextResponse.json({ ok: false, error: securityError.error }, { status: securityError.status });
+    }
+  }
+
+  if (pathname === PUBLIC_PREFIX || pathname.startsWith(`${PUBLIC_PREFIX}/`)) {
+    return NextResponse.next();
+  }
+
   const raw = req.cookies.get("coralina_role")?.value;
   const role = await decodeRole(raw);
   if (role !== "admin" && role !== "asesor") {

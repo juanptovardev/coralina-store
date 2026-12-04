@@ -9,6 +9,7 @@ import { findUserByEmail, hashPassword, verifyPassword } from "@/lib/users";
 import { checkLoginThrottle, clearLoginThrottle, registerLoginFailure } from "@/lib/login-throttle";
 import { RATE_LIMIT_ERROR } from "@/lib/rate-limit";
 import { recordAudit } from "@/lib/audit";
+import { requestSecurityError } from "@/lib/request-security";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +25,8 @@ async function currentSession(): Promise<Session | null> {
   if (!role) return null;
   const email = await getSessionEmail();
   if (!email) return null;
+  const user = await findUserByEmail(email);
+  if (!user || !user.active || user.role !== role) return null;
   return { role, email };
 }
 
@@ -67,6 +70,10 @@ export async function GET() {
 
 /** Guarda name (users) + phone/city/address (customers) del propio perfil. */
 export async function PATCH(req: Request) {
+  const securityError = requestSecurityError(req, { requireJson: true });
+  if (securityError) {
+    return NextResponse.json({ ok: false, error: securityError.error }, { status: securityError.status });
+  }
   const session = await currentSession();
   if (!session) return unauthorized();
 
@@ -101,6 +108,10 @@ export async function PATCH(req: Request) {
 
 /** Cambio de contraseña con la clave actual. Throttle por cuenta: pwd:<email>. */
 export async function POST(req: Request) {
+  const securityError = requestSecurityError(req, { requireJson: true });
+  if (securityError) {
+    return NextResponse.json({ ok: false, error: securityError.error }, { status: securityError.status });
+  }
   const session = await currentSession();
   if (!session) return unauthorized();
 

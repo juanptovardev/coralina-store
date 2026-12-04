@@ -6,37 +6,23 @@ import { createOrder } from "@/lib/orders";
 import { ensureSeeded } from "@/lib/seed";
 import { clientIp, rateLimit, RATE_LIMIT_ERROR, RATE_LIMIT_RETRY_AFTER } from "@/lib/rate-limit";
 import { normalizeCartItems } from "@/lib/cart-input";
+import { validateCheckout } from "@/lib/validate-checkout";
+import { requestSecurityError } from "@/lib/request-security";
 
 type Body = {
-  customer?: {
-    name?: string;
-    email?: string;
-    phone?: string;
-    city?: string;
-    address?: string;
-    notes?: string;
-  };
   items?: Array<{ variantId?: string | number; qty?: number }>;
-  promoCode?: string | null;
-  payment?: { method?: string; ref?: string } | null;
-  notes?: string | null;
-  idempotencyKey?: string | null;
 };
 
 export async function POST(req: NextRequest) {
+  const securityError = requestSecurityError(req, { requireJson: true });
+  if (securityError) {
+    return NextResponse.json({ error: securityError.error }, { status: securityError.status });
+  }
   if (!rateLimit(clientIp(req))) {
     return NextResponse.json(
       { error: RATE_LIMIT_ERROR },
       { status: 429, headers: { "Retry-After": RATE_LIMIT_RETRY_AFTER } },
     );
-  }
-
-  // Garantiza la secuencia de display_id (idempotente) antes del checkout.
-  try {
-    await ensureSeeded();
-  } catch (e) {
-    console.error("[store] ensureSeeded failed:", e);
-    return NextResponse.json({ error: "Servicio no disponible." }, { status: 500 });
   }
 
   let body: Body;
@@ -50,44 +36,43 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Solicitud inválida." }, { status: 400 });
   }
 
-  const name = (body.customer?.name ?? "").trim();
-  const email = (body.customer?.email ?? "").trim().toLowerCase();
-  if (!name || !email) {
-    return NextResponse.json({ error: "Nombre y correo son obligatorios." }, { status: 400 });
+  const check = validateCheckout(body);
+  if (!check.ok) {
+    return NextResponse.json({ error: check.error }, { status: 400 });
   }
+  const data = check.data;
+
   if (Array.isArray(body.items) && body.items.length === 0) {
     return NextResponse.json({ error: "Tu carrito está vacío." }, { status: 400 });
   }
-  // Frontera compartida con /api/cart/evaluate (una sola fuente ⇒ preview y cobro no divergen).
+  // Frontera compartida con /api/cart/evaluate: preview y cobro no divergen.
   const norm = normalizeCartItems(body.items, "qty");
   if (!norm.ok) {
     const error = norm.reason === "empty" ? "Los productos del carrito no son válidos." : "Carrito demasiado grande.";
     return NextResponse.json({ error }, { status: 400 });
   }
-  const orderItems = norm.items;
+
+  // Garantiza la secuencia de display_id después de validar la entrada.
+  try {
+    await ensureSeeded();
+  } catch (e) {
+    console.error("[store] ensureSeeded failed:", e);
+    return NextResponse.json({ error: "Servicio no disponible." }, { status: 500 });
+  }
 
   let result;
   try {
     result = await createOrder(
       {
-        customer: {
-          name,
-          email,
-          phone: body.customer?.phone ?? "",
-          city: body.customer?.city ?? "",
-          address: body.customer?.address ?? "",
-        },
-        items: orderItems,
+        customer: data.customer,
+        items: norm.items,
         source: "web",
         fulfillmentClass: "enviar",
-        paymentRef: body.payment?.ref || undefined,
-        paymentMethod: body.payment?.method || undefined,
-        notes: body.notes || body.customer?.notes || undefined,
-        promoCode: typeof body.promoCode === "string" && body.promoCode.trim() ? body.promoCode.trim() : null,
-        idempotencyKey:
-          typeof body.idempotencyKey === "string" && body.idempotencyKey.trim()
-            ? body.idempotencyKey.trim()
-            : null,
+        paymentRef: data.paymentRef || undefined,
+        paymentMethod: data.paymentMethod || undefined,
+        notes: data.notes || undefined,
+        promoCode: data.promoCode,
+        idempotencyKey: data.idempotencyKey,
       },
       { name: "Storefront", role: "system" },
     );

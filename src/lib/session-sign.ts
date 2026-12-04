@@ -1,26 +1,18 @@
-// Firma/verificación de la cookie de rol con HMAC-SHA256.
-// Usa Web Crypto (crypto.subtle) → funciona tanto en el runtime Node como en el
-// Edge (proxy.ts). En producción la cookie DEBE venir firmada; en dev/QA se acepta
-// el valor plano para no romper las suites locales.
+// Firma y expiración de cookies con HMAC-SHA256, compatible con Node y Edge.
+// Producción nunca acepta valores planos, aunque CORALINA_ALLOW_UNSIGNED=1 exista.
 
-const ALLOW_UNSIGNED = () => process.env.CORALINA_ALLOW_UNSIGNED === "1";
+const encoder = new TextEncoder();
+const ADMIN_SESSION_SECONDS = 12 * 60 * 60;
+const CLIENT_SESSION_SECONDS = 30 * 24 * 60 * 60;
 
 function getSecret(): string {
-  const s = process.env.CORALINA_SESSION_SECRET;
-  if (s) return s;
-  if (process.env.NODE_ENV === "production" && !ALLOW_UNSIGNED()) {
-    throw new Error(
-      "CORALINA_SESSION_SECRET requerido en producción (o setear CORALINA_ALLOW_UNSIGNED=1 para demo).",
-    );
+  const secret = process.env.CORALINA_SESSION_SECRET;
+  if (secret) return secret;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error("CORALINA_SESSION_SECRET requerido en producción.");
   }
   return process.env.CORALINA_ADMIN_PASSWORD ?? "coralina-dev-secret";
 }
-
-if (process.env.NODE_ENV === "production" && ALLOW_UNSIGNED()) {
-  console.warn("[session] cookies SIN firmar (CORALINA_ALLOW_UNSIGNED=1) en producción.");
-}
-
-const encoder = new TextEncoder();
 
 async function hmac(value: string): Promise<string> {
   const key = await crypto.subtle.importKey(
@@ -30,38 +22,40 @@ async function hmac(value: string): Promise<string> {
     false,
     ["sign"],
   );
-  const sig = await crypto.subtle.sign("HMAC", key, encoder.encode(value));
-  return [...new Uint8Array(sig)].map((b) => b.toString(16).padStart(2, "0")).join("");
+  const signature = await crypto.subtle.sign("HMAC", key, encoder.encode(value));
+  return [...new Uint8Array(signature)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
-/** Devuelve `<role>.<hmac>` para setear en la cookie. */
+/** Devuelve `<valor>.<expiración unix>.<hmac>`. */
 export async function signRole(role: string): Promise<string> {
-  return `${role}.${await hmac(role)}`;
+  const ttl = role === "admin" || role === "asesor" ? ADMIN_SESSION_SECONDS : CLIENT_SESSION_SECONDS;
+  const expires = Math.floor(Date.now() / 1000) + ttl;
+  const payload = `${role}.${expires}`;
+  return `${payload}.${await hmac(payload)}`;
 }
 
-/** Verifica la firma y devuelve el rol, o null si es inválida/ausente. */
+/** Verifica firma y expiración. Devuelve el valor original o null. */
 export async function verifyRole(token: string | undefined | null): Promise<string | null> {
   if (!token) return null;
-  const i = token.lastIndexOf(".");
-  if (i <= 0) return null;
-  const role = token.slice(0, i);
-  const sig = token.slice(i + 1);
-  const expected = await hmac(role);
-  return sig === expected ? role : null;
+  const signatureIndex = token.lastIndexOf(".");
+  const expiresIndex = token.lastIndexOf(".", signatureIndex - 1);
+  if (signatureIndex <= 0 || expiresIndex <= 0) return null;
+
+  const role = token.slice(0, expiresIndex);
+  const expires = Number(token.slice(expiresIndex + 1, signatureIndex));
+  const signature = token.slice(signatureIndex + 1);
+  if (!Number.isInteger(expires) || expires <= Math.floor(Date.now() / 1000)) return null;
+
+  const expected = await hmac(`${role}.${expires}`);
+  return signature === expected ? role : null;
 }
 
-// Dev/QA (o CORALINA_ALLOW_UNSIGNED=1): se usa la cookie plana. Prod: FIRMADA.
-// (Las suites locales corren con `next start` = NODE_ENV=production; setean
-//  CORALINA_ALLOW_UNSIGNED=1 para poder mandar `coralina_role=admin` sin HMAC.)
-const PLAIN_ALLOWED = () => process.env.NODE_ENV !== "production" || ALLOW_UNSIGNED();
-
-/** Decodifica el rol de la cookie (verifica HMAC en prod, salvo CORALINA_ALLOW_UNSIGNED=1). */
+/** En desarrollo se permite texto plano. En producción siempre se exige HMAC y expiración. */
 export async function decodeRole(raw: string | undefined | null): Promise<string | null> {
   if (!raw) return null;
-  return PLAIN_ALLOWED() ? raw : verifyRole(raw);
+  return process.env.NODE_ENV === "production" ? verifyRole(raw) : raw;
 }
 
-/** Codifica el rol para la cookie (firma HMAC en prod, salvo CORALINA_ALLOW_UNSIGNED=1). */
 export async function encodeRole(role: string): Promise<string> {
-  return PLAIN_ALLOWED() ? role : signRole(role);
+  return process.env.NODE_ENV === "production" ? signRole(role) : role;
 }

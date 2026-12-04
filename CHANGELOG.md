@@ -2,6 +2,39 @@
 
 Formato basado en Keep a Changelog. Versionado semantico una vez exista release publico.
 
+## 0.7.0 - 2026-11-24 (sin release publico)
+
+### Added
+
+- Conversion a WebP en el servidor para toda imagen que sube el admin: se corrige el
+  EXIF, se limitan los pixeles, se reescala a maximo 2200 px y se guarda en calidad 82.
+  El endpoint responde tamano final, original y porcentaje de ahorro.
+- Vercel Blob como almacenamiento de imagenes (`BLOB_READ_WRITE_TOKEN`), con el disco
+  local solo como respaldo de desarrollo.
+- Guardas de seguridad en las escrituras: origen valido, `application/json` obligatorio,
+  `Sec-Fetch-Site: cross-site` rechazado y corte por `Content-Length`.
+- Validacion de tipos y longitudes del checkout antes de tocar la base.
+- 65 pruebas nuevas de seguridad en `qa/` (request-security, session-sign,
+  validate-checkout, media-storage).
+
+### Changed
+
+- La sesion ahora caduca: token `<rol>.<expiracion>.<hmac>`, 12 horas para admin y
+  asesor, 30 dias para cliente. En produccion se revalida la cuenta activa y su rol en
+  cada peticion y no existe forma de aceptar cookies sin firmar.
+- Un checkout anonimo ya no sobrescribe la ficha de un cliente existente.
+- La clave de idempotencia del pedido queda ligada al correo del cliente.
+- Registrar un correo que ya tiene historial de invitado exige validacion humana.
+- `GET /api/admin/users` queda restringido a admin.
+
+### Removed
+
+- La bandera `CORALINA_ALLOW_UNSIGNED` dejo de existir.
+
+### Fixed
+
+- El recorte de imagenes huerfanas ahora reconoce referencias en Vercel Blob.
+
 ## 0.6.0 - 2026-11-23 (sin release publico)
 
 ### Added

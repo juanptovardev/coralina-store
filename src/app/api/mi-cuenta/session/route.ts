@@ -4,6 +4,7 @@ import { encodeSessionIdentity, getSessionRole } from "@/lib/session-role";
 import { checkEmailLogin, findUserByEmail } from "@/lib/users";
 import { clientIp, rateLimit, RATE_LIMIT_ERROR, RATE_LIMIT_RETRY_AFTER } from "@/lib/rate-limit";
 import { checkLoginThrottle, clearLoginThrottle, registerLoginFailure } from "@/lib/login-throttle";
+import { requestSecurityError } from "@/lib/request-security";
 
 /**
  * Vincula el email verificado a la sesión actual. La cookie `coralina_role` solo
@@ -16,6 +17,10 @@ import { checkLoginThrottle, clearLoginThrottle, registerLoginFailure } from "@/
  * POST /api/admin/session ni /api/register.
  */
 export async function POST(req: Request) {
+  const securityError = requestSecurityError(req, { requireJson: true });
+  if (securityError) {
+    return NextResponse.json({ ok: false, error: securityError.error }, { status: securityError.status });
+  }
   const ip = clientIp(req);
   if (!rateLimit(ip)) {
     return NextResponse.json(
@@ -54,7 +59,7 @@ export async function POST(req: Request) {
   }
 
   // checkEmailLogin quema scrypt en todos los caminos (timing uniforme).
-  const ok = (await checkEmailLogin(user, password)) && user !== null && user.role === role;
+  const ok = (await checkEmailLogin(user, password)) && user !== null && user.active && user.role === role;
   if (!ok) {
     registerLoginFailure(throttleKey);
     return NextResponse.json({ ok: false, error: "No pudimos verificar la cuenta." }, { status: 401 });

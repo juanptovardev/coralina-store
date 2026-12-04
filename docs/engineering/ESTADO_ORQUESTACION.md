@@ -74,3 +74,28 @@ Expand-Archive "_archive\2026-11-23\coralina-v1-a-v5-src-2026-11-23.zip" -Destin
 - `README.md` reescrito, `SECURITY.md`, `CHANGELOG.md`, `.editorconfig`, `.nvmrc`.
 - `docs/engineering/`, `docs/adr/`, `tools/verifications/` creados.
 - Logs y `tsconfig.tsbuildinfo` sueltos dentro de `v6` borrados.
+
+## 2026-11-24 - Media pipeline y endurecimiento de endpoints
+
+- Pipeline de imagenes: `src/app/api/admin/uploads/route.ts` valida magic bytes, limita a
+  5 MB y convierte a WebP en el servidor (`src/lib/image-optimize.ts`: corrige EXIF,
+  limita pixeles, maximo 2200 px, calidad 82). El navegador ya no decide el formato final.
+- Almacenamiento: `src/lib/media-storage.ts` usa Vercel Blob si existe
+  `BLOB_READ_WRITE_TOKEN` y el disco local solo como respaldo de desarrollo. Sin Blob en
+  produccion las imagenes se pierden en cada redespliegue. **Falta crear el Blob store
+  y setear la variable en Vercel.**
+- Sesiones: el token ahora es `<rol>.<expiracion>.<hmac>` (admin y asesor 12 h, cliente
+  30 dias). Produccion nunca acepta cookies sin firmar y revalida cuenta activa y rol
+  contra la base en cada peticion. Cambiar la clave no invalida al instante las sesiones
+  ya emitidas (deuda declarada).
+- Escrituras protegidas: `src/lib/request-security.ts` exige origen valido y
+  `application/json` en toda escritura, rechaza `Sec-Fetch-Site: cross-site` y corta por
+  `Content-Length`. CORS sigue sin abrirse en ningun endpoint.
+- Formularios: el checkout valida tipos y longitudes antes de tocar la base
+  (`src/lib/validate-checkout.ts`), no sobrescribe la ficha de un cliente existente y la
+  clave de idempotencia queda ligada al correo del cliente.
+- Registro: un correo que ya tiene historial de invitado exige validacion humana antes
+  de crear la cuenta, para no exponer datos de otra persona.
+- `GET /api/admin/users` queda restringido a admin.
+- Pruebas: 21 archivos en `qa/`, 65 asserts nuevos de seguridad (request-security 12,
+  session-sign 21, validate-checkout 23, media-storage 9).
