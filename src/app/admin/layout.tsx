@@ -11,6 +11,7 @@ export default async function AdminLayout({ children }: { children: ReactNode })
   const raw = (await cookies()).get("coralina_role")?.value;
   const role = await decodeRole(raw);
   if (role !== "admin" && role !== "asesor") redirect("/login");
-  const actor = await getActor();
+  const actor = await getActor().catch(() => null);
+  if (!actor) redirect("/login");
   return <AdminShell actor={actor}>{children}</AdminShell>;
 }

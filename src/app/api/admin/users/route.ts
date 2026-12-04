@@ -24,7 +24,10 @@ function isUniqueViolation(e: unknown): boolean {
 // GET /api/admin/users?q=  → lista de cuentas + datos de envío (por email) + nº pedidos.
 // Las cuentas administrativas solo las enumera admin; asesor usa /api/admin/customers.
 export async function GET(req: Request) {
-  const actor = await getActor();
+  const actor = await getActor().catch(() => null);
+  if (!actor) {
+    return NextResponse.json({ ok: false, error: "Sesión inválida o ausente." }, { status: 401 });
+  }
   if (actor.role !== "admin") {
     return NextResponse.json({ ok: false, error: NOT_ADMIN_ERROR }, { status: 403 });
   }
