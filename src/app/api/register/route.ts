@@ -1,11 +1,11 @@
 import { NextResponse } from "next/server";
-import { cookies } from "next/headers";
 import { eq } from "drizzle-orm";
 import { db } from "@/db";
 import { customers, users } from "@/db/schema";
 import { clientIp, rateLimit, RATE_LIMIT_ERROR, RATE_LIMIT_RETRY_AFTER } from "@/lib/rate-limit";
 import { findUserByEmail, hashPassword } from "@/lib/users";
-import { encodeRole } from "@/lib/session-sign";
+import { createEmailToken } from "@/lib/email-status-store";
+import { emailConfigured, sendVerificationEmail } from "@/lib/email";
 import { registrationConflict, validateRegistration, type RegisterInput } from "@/lib/validate-register";
 import { requestSecurityError } from "@/lib/request-security";
 import { recordAudit } from "@/lib/audit";
@@ -19,9 +19,10 @@ function isUniqueViolation(e: unknown): boolean {
 }
 
 // Auto-registro público de clientes (T2): un email nuevo crea cuenta con rol
-// "cliente" y queda logueado. Si el email ya tiene historial de invitado, primero
-// exige validación humana para no regalar pedidos y datos de otra persona.
-// Vive FUERA de /api/admin/*: se protege con origen, rate-limit, validación y unique.
+// "cliente" y queda PENDIENTE de confirmar el correo. Si el email ya tiene
+// historial de invitado, primero exige validación humana para no regalar pedidos
+// y datos de otra persona. Vive FUERA de /api/admin/*: se protege con origen,
+// rate-limit, validación y unique.
 export async function POST(req: Request) {
   const securityError = requestSecurityError(req, { requireJson: true });
   if (securityError) {
@@ -42,8 +43,7 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: false, error: check.error }, { status: 400 });
   }
   const { name, email, password } = check.data;
-  // Versión de sesión de la cuenta recién creada: viaja en la cookie de rol.
-  let newSessionVersion = 0;
+  let newUserId: number | null = null;
 
   try {
     const [existingCustomer] = await db
@@ -68,12 +68,13 @@ export async function POST(req: Request) {
       );
     }
     const passwordHash = await hashPassword(password);
-    // La versión de sesión sale de la fila creada: la cookie la lleva para poder revocarla.
+    // La cuenta nace pendiente de confirmación: el login la bloquea hasta que
+    // consuma el enlace con token de un solo uso que se emite justo después.
     const inserted = await db
       .insert(users)
       .values({ email, passwordHash, name, role: "cliente" })
-      .returning({ sessionVersion: users.sessionVersion });
-    newSessionVersion = inserted[0]?.sessionVersion ?? 0;
+      .returning({ id: users.id });
+    newUserId = inserted[0]?.id ?? null;
   } catch (e) {
     // Email duplicado en carrera (unique) → mismo 409 que el check previo.
     if (isUniqueViolation(e)) {
@@ -87,16 +88,26 @@ export async function POST(req: Request) {
     );
   }
 
-  // Auto-login: cookie firmada (HMAC en prod) con idénticos atributos que el
-  // login del panel (session/route.ts POST).
-  const store = await cookies();
-  store.set("coralina_role",         await encodeRole("cliente", 0), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-    path: "/",
-    maxAge: 60 * 60 * 24 * 30,
-  });
+  // Confirmación por email: token de un solo uso (24 h) y envío best-effort.
+  // La cuenta ya existe: un fallo de token o de correo no la pierde.
+  let emailSent = false;
+  let verifyLink: string | undefined;
+  if (newUserId !== null) {
+    try {
+      const token = await createEmailToken(newUserId);
+      const link = `${process.env.NEXT_PUBLIC_SITE_URL ?? "http://localhost:3000"}/verify-email?token=${token}`;
+      const result = await sendVerificationEmail(email, link);
+      emailSent = result.sent;
+      if (!result.sent && result.error) {
+        console.error("[register] envío de confirmación falló:", result.error);
+      }
+      // Sin proveedor de correo el enlace se ofrece en la respuesta para que la
+      // persona pueda confirmar igual. Con proveedor nunca se expone.
+      if (!emailConfigured()) verifyLink = link;
+    } catch (e) {
+      console.error("[register] no se pudo crear el token de confirmación:", e);
+    }
+  }
 
   // Auditoría best-effort (actor system): la cuenta ya está creada; un fallo de
   // DB de auditoría no debe convertir un registro exitoso en error visible.
@@ -112,5 +123,11 @@ export async function POST(req: Request) {
   } catch (e) {
     console.error("[register] auditoría de registro falló:", e);
   }
-  return NextResponse.json({ ok: true, role: "cliente" });
+
+  // Sin auto-login: primero hay que confirmar el correo. 202 para que el cliente
+  // muestre el panel de "revisa tu correo" en vez de tratarlo como alta directa.
+  return NextResponse.json(
+    { ok: true, verifyPending: true, emailSent, ...(verifyLink ? { verifyLink } : {}) },
+    { status: 202 },
+  );
 }

@@ -21,7 +21,10 @@ export type AuditInput = {
     | "set_tracking"
     | "purge_orphans"
     | "bulk_stock"
-    | "register";
+    | "register"
+    | "totp_setup"
+    | "totp_enable"
+    | "totp_disable";
   fieldChanged?: string;
   oldValue?: unknown;
   newValue?: unknown;

@@ -373,6 +373,17 @@ export const users = pgTable("users", {
 });
 
 /* ------------------------------------------------------------------ */
+/* Doble factor (TOTP) de cuentas de equipo                            */
+/* ------------------------------------------------------------------ */
+
+export const userTotp = pgTable("user_totp", {
+  userId: integer("user_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  secret: text("secret").notNull(),
+  enabled: boolean("enabled").notNull().default(false),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
+/* ------------------------------------------------------------------ */
 /* Rate limit compartido (contador entre instancias)                   */
 /* ------------------------------------------------------------------ */
 

@@ -5,6 +5,9 @@ import { clientIp, rateLimit, RATE_LIMIT_ERROR, RATE_LIMIT_RETRY_AFTER } from "@
 import { checkLoginThrottle, registerLoginFailure, clearLoginThrottle } from "@/lib/login-throttle";
 import { decodeRole, encodeRole } from "@/lib/session-sign";
 import { findUserByEmail, checkEmailLogin, touchLastLogin } from "@/lib/users";
+import { getTotp } from "@/lib/totp-store";
+import { getEmailStatus } from "@/lib/email-status-store";
+import { verifyTotp } from "@/lib/totp";
 import { encodeSessionIdentity } from "@/lib/session-role";
 import { recordAudit } from "@/lib/audit";
 export async function GET() {
@@ -37,7 +40,7 @@ export async function POST(req: Request) {
     );
   }
   const body = (await req.json().catch(() => null)) as
-    | { email?: string; password?: string }
+    | { email?: string; password?: string; totp?: string }
     | null;
   // El rol NUNCA viene del body. Sin email no hay sesión: mismo 401 que la clave
   // inválida para no filtrar qué falló.
@@ -75,6 +78,51 @@ export async function POST(req: Request) {
   // Cuenta desactivada (T4): mismo 401 genérico, sin filtrar que existe pero está off.
   if (!user!.active) {
     return NextResponse.json({ ok: false, error: "Credenciales inválidas." }, { status: 401 });
+  }
+
+  // Correo sin confirmar: solo se evalúa con la clave ya correcta, así que no
+  // revela si el email existe. Admin/asesor no tienen fila (null) y pasan.
+  try {
+    const verified = await getEmailStatus(user!.id);
+    if (verified === false) {
+      return NextResponse.json(
+        { ok: false, code: "email_unverified", error: "Confirma tu correo antes de entrar." },
+        { status: 403 },
+      );
+    }
+  } catch (e) {
+    // La tabla de confirmación es auxiliar: un fallo no debe tumbar el login.
+    console.error("[session] estado de email no disponible:", e);
+  }
+
+  // Doble factor (TOTP): solo se pide después de validar la clave, así que un
+  // código faltante/incorrecto no revela si el email existe. Los fallos cuentan
+  // en el mismo throttle que la credencial.
+  let totpRecord: Awaited<ReturnType<typeof getTotp>> = null;
+  try {
+    totpRecord = await getTotp(user!.id);
+  } catch (e) {
+    // DB caída: fail-closed con el mismo 401 genérico, sin stack.
+    console.error("[session] lookup de TOTP falló:", e);
+    await registerLoginFailure(throttleKey);
+    return NextResponse.json({ ok: false, error: "Credenciales inválidas." }, { status: 401 });
+  }
+  if (totpRecord?.enabled) {
+    const code = typeof body?.totp === "string" ? body.totp : "";
+    if (code.trim() === "") {
+      await registerLoginFailure(throttleKey);
+      return NextResponse.json(
+        { ok: false, code: "totp_required", error: "Credenciales inválidas." },
+        { status: 401 },
+      );
+    }
+    if (!verifyTotp(totpRecord.secret, code)) {
+      await registerLoginFailure(throttleKey);
+      return NextResponse.json(
+        { ok: false, code: "totp_invalid", error: "Credenciales inválidas." },
+        { status: 401 },
+      );
+    }
   }
 
   // El rol se deriva SIEMPRE de la fila users (nunca del body ni por clave compartida).

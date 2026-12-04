@@ -1,11 +1,13 @@
 import { NextResponse } from "next/server";
 import { db } from "@/db";
-import { customers, orders, users } from "@/db/schema";
+import { customers, orders, userTotp, users } from "@/db/schema";
 import { and, desc, eq, ilike, or, sql } from "drizzle-orm";
 import { getActor } from "@/lib/session";
 import { getSessionEmail } from "@/lib/session-role";
 import { recordAudit } from "@/lib/audit";
 import { findUserByEmail, hashPassword, ensureSessionVersionColumn, sessionVersionBump } from "@/lib/users";
+import { ensureTotpTable, getTotp, setTotpEnabled, upsertTotp } from "@/lib/totp-store";
+import { generateSecret, otpauthUrl, verifyTotp } from "@/lib/totp";
 import {
   generateTemporaryPassword,
   validateCreateUser,
@@ -15,6 +17,9 @@ import {
 const DUPLICATE_ERROR = "Ya existe una cuenta con ese email.";
 const NOT_ADMIN_ERROR = "Tu rol no permite gestionar usuarios.";
 const LAST_ADMIN_ERROR = "Debe quedar al menos un administrador activo.";
+const TEAM_ONLY_ERROR = "Solo las cuentas de equipo usan doble factor.";
+const TOTP_NOT_SETUP_ERROR = "Esta cuenta no tiene doble factor configurado.";
+const TOTP_CODE_ERROR = "Código de verificación incorrecto.";
 
 /** Email duplicado en carrera (unique_violation 23505), mismo 409 que el check previo. */
 function isUniqueViolation(e: unknown): boolean {
@@ -32,6 +37,7 @@ export async function GET(req: Request) {
     return NextResponse.json({ ok: false, error: NOT_ADMIN_ERROR }, { status: 403 });
   }
   await ensureSessionVersionColumn();
+  await ensureTotpTable();
   const { searchParams } = new URL(req.url);
   const q = (searchParams.get("q") ?? "").trim();
 
@@ -63,7 +69,15 @@ export async function GET(req: Request) {
     .groupBy(users.id, customers.id)
     .orderBy(roleOrder, desc(users.createdAt));
 
-  return NextResponse.json({ users: rows });
+  // Segunda consulta barata (sin join): estado de 2FA por usuario.
+  const totpRows = await db
+    .select({ userId: userTotp.userId, enabled: userTotp.enabled })
+    .from(userTotp);
+  const totpByUser = new Map(totpRows.map((row) => [row.userId, row.enabled]));
+
+  return NextResponse.json({
+    users: rows.map((row) => ({ ...row, totpEnabled: totpByUser.get(row.id) === true })),
+  });
 }
 
 export async function POST(req: Request) {
@@ -90,6 +104,12 @@ export async function POST(req: Request) {
       return setActive(body ?? {}, actor, actorEmail);
     case "delete":
       return deleteUser(body ?? {}, actor, actorEmail);
+    case "totp_setup":
+      return totpSetup(body ?? {}, actor);
+    case "totp_enable":
+      return totpEnable(body ?? {}, actor);
+    case "totp_disable":
+      return totpDisable(body ?? {}, actor);
     default:
       return NextResponse.json({ ok: false, error: `Acción desconocida: ${action}` }, { status: 400 });
   }
@@ -296,6 +316,84 @@ async function deleteUser(body: Record<string, unknown>, actor: Actor, actorEmai
     action: "delete_hard",
     oldValue: { email: target.email, name: target.name, role: target.role },
     summary: `${actor.name} eliminó la cuenta ${target.email}.`,
+  });
+  return NextResponse.json({ ok: true });
+}
+
+async function totpSetup(body: Record<string, unknown>, actor: Actor) {
+  const id = Number(body.id);
+  const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  if (!target) return NextResponse.json({ ok: false, error: "Usuario no encontrado." }, { status: 404 });
+
+  if (target.role !== "admin" && target.role !== "asesor") {
+    return NextResponse.json({ ok: false, error: TEAM_ONLY_ERROR }, { status: 400 });
+  }
+
+  const secret = generateSecret();
+  await upsertTotp(id, secret);
+  await recordAudit({
+    actor,
+    module: "usuarios",
+    entityType: "user",
+    entityId: id,
+    action: "totp_setup",
+    summary: `${actor.name} generó un secreto de doble factor para ${target.email}.`,
+  });
+  return NextResponse.json({
+    ok: true,
+    secret,
+    otpauth: otpauthUrl(target.email, "Coralina", secret),
+  });
+}
+
+async function totpEnable(body: Record<string, unknown>, actor: Actor) {
+  const id = Number(body.id);
+  const code = typeof body.code === "string" ? body.code : "";
+  const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  if (!target) return NextResponse.json({ ok: false, error: "Usuario no encontrado." }, { status: 404 });
+
+  const record = await getTotp(id);
+  if (!record) {
+    return NextResponse.json({ ok: false, error: TOTP_NOT_SETUP_ERROR }, { status: 400 });
+  }
+  if (!verifyTotp(record.secret, code)) {
+    return NextResponse.json({ ok: false, error: TOTP_CODE_ERROR }, { status: 400 });
+  }
+
+  await setTotpEnabled(id, true);
+  await recordAudit({
+    actor,
+    module: "usuarios",
+    entityType: "user",
+    entityId: id,
+    action: "totp_enable",
+    summary: `${actor.name} activó el doble factor para ${target.email}.`,
+  });
+  return NextResponse.json({ ok: true });
+}
+
+async function totpDisable(body: Record<string, unknown>, actor: Actor) {
+  const id = Number(body.id);
+  const code = typeof body.code === "string" ? body.code : "";
+  const [target] = await db.select().from(users).where(eq(users.id, id)).limit(1);
+  if (!target) return NextResponse.json({ ok: false, error: "Usuario no encontrado." }, { status: 404 });
+
+  const record = await getTotp(id);
+  if (!record) {
+    return NextResponse.json({ ok: false, error: TOTP_NOT_SETUP_ERROR }, { status: 400 });
+  }
+  if (!verifyTotp(record.secret, code)) {
+    return NextResponse.json({ ok: false, error: TOTP_CODE_ERROR }, { status: 400 });
+  }
+
+  await setTotpEnabled(id, false);
+  await recordAudit({
+    actor,
+    module: "usuarios",
+    entityType: "user",
+    entityId: id,
+    action: "totp_disable",
+    summary: `${actor.name} desactivó el doble factor para ${target.email}.`,
   });
   return NextResponse.json({ ok: true });
 }

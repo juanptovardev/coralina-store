@@ -5,6 +5,7 @@ import { checkEmailLogin, findUserByEmail } from "@/lib/users";
 import { clientIp, rateLimit, RATE_LIMIT_ERROR, RATE_LIMIT_RETRY_AFTER } from "@/lib/rate-limit";
 import { checkLoginThrottle, clearLoginThrottle, registerLoginFailure } from "@/lib/login-throttle";
 import { requestSecurityError } from "@/lib/request-security";
+import { getEmailStatus } from "@/lib/email-status-store";
 
 /**
  * Vincula el email verificado a la sesión actual. La cookie `coralina_role` solo
@@ -63,6 +64,20 @@ export async function POST(req: Request) {
   if (!ok) {
     await registerLoginFailure(throttleKey);
     return NextResponse.json({ ok: false, error: "No pudimos verificar la cuenta." }, { status: 401 });
+  }
+
+  // Correo sin confirmar: la clave ya fue válida, así que no revela existencia.
+  // Admin/asesor no tienen fila de estado (null) y pasan.
+  try {
+    const verified = await getEmailStatus(user!.id);
+    if (verified === false) {
+      return NextResponse.json(
+        { ok: false, code: "email_unverified", error: "Confirma tu correo antes de entrar." },
+        { status: 403 },
+      );
+    }
+  } catch (e) {
+    console.error("[mi-cuenta/session] estado de email no disponible:", e);
   }
 
   await clearLoginThrottle(throttleKey);
