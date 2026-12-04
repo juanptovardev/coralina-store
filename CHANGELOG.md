@@ -9,8 +9,9 @@ Formato basado en Keep a Changelog. Versionado semantico una vez exista release 
 - Conversion a WebP en el servidor para toda imagen que sube el admin: se corrige el
   EXIF, se limitan los pixeles, se reescala a maximo 2200 px y se guarda en calidad 82.
   El endpoint responde tamano final, original y porcentaje de ahorro.
-- Vercel Blob como almacenamiento de imagenes (`BLOB_READ_WRITE_TOKEN`), con el disco
-  local solo como respaldo de desarrollo.
+- Vercel Blob como almacenamiento de imagenes (`BLOB_READ_WRITE_TOKEN`, ya configurado en
+  produccion con el store `coralina-media`) y, cuando esa variable no existe, la tabla
+  `media_assets` de Postgres, para que las fotos no se pierdan en cada redespliegue.
 - Guardas de seguridad en las escrituras: origen valido, `application/json` obligatorio,
   `Sec-Fetch-Site: cross-site` rechazado y corte por `Content-Length`.
 - Validacion de tipos y longitudes del checkout antes de tocar la base.

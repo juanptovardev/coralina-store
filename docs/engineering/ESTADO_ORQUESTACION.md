@@ -99,3 +99,8 @@ Expand-Archive "_archive\2026-11-23\coralina-v1-a-v5-src-2026-11-23.zip" -Destin
 - `GET /api/admin/users` queda restringido a admin.
 - Pruebas: 21 archivos en `qa/`, 65 asserts nuevos de seguridad (request-security 12,
   session-sign 21, validate-checkout 23, media-storage 9).
+- Almacenamiento de media: Vercel Blob activo en produccion (store `coralina-media`,
+  `BLOB_READ_WRITE_TOKEN` ya presente en el env) y respaldo durable en la tabla
+  `media_assets` de Postgres cuando el token no existe. Verificado en produccion: un JPG
+  de 2.529.620 B subio por el panel y quedo como WebP de 221.118 B (91 % de ahorro),
+  2200 x 1228 px, servido por CDN con cache publico.
