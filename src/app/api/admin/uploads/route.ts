@@ -8,6 +8,7 @@ import {
   deleteImage,
   isManagedImageUrl,
   listImages,
+  MediaStorageError,
   saveImage,
   type StoredImage,
 } from "@/lib/media-storage";
@@ -58,7 +59,12 @@ export async function POST(req: NextRequest) {
 
   try {
     const optimized = await optimizeImage(original);
-    const stored = await saveImage(optimized.data);
+    const stored = await saveImage({
+      data: optimized.data,
+      width: optimized.width,
+      height: optimized.height,
+      originalBytes: optimized.originalBytes,
+    });
     return NextResponse.json({
       ok: true,
       url: stored.url,
@@ -74,8 +80,11 @@ export async function POST(req: NextRequest) {
     if (error instanceof ImageOptimizationError) {
       return NextResponse.json({ error: error.message }, { status: 422 });
     }
+    if (error instanceof MediaStorageError) {
+      return NextResponse.json({ error: error.message }, { status: 503 });
+    }
     console.error("[uploads] optimize/save failed:", error);
-    return NextResponse.json({ error: "No pudimos optimizar o guardar la imagen." }, { status: 500 });
+    return NextResponse.json({ error: "No pudimos guardar la imagen." }, { status: 500 });
   }
 }
 

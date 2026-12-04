@@ -1,5 +1,6 @@
 import {
   boolean,
+  customType,
   index,
   integer,
   jsonb,
@@ -9,6 +10,13 @@ import {
   timestamp,
   unique,
 } from "drizzle-orm/pg-core";
+
+/** Bytes binarios (Postgres bytea). */
+const bytea = customType<{ data: Buffer }>({
+  dataType() {
+    return "bytea";
+  },
+});
 
 /* ------------------------------------------------------------------ */
 /* Catálogo                                                            */
@@ -323,6 +331,26 @@ export const auditPurges = pgTable("audit_purges", {
 export const appMeta = pgTable("app_meta", {
   key: text("key").primaryKey(),
   value: text("value").notNull(),
+});
+
+/* ------------------------------------------------------------------ */
+/* Media (imágenes optimizadas a WebP)                                 */
+/* ------------------------------------------------------------------ */
+
+/**
+ * Imágenes subidas por el panel y convertidas a WebP en el servidor.
+ * Se guardan en Postgres cuando Vercel Blob no está configurado, porque el
+ * filesystem de un serverless es efímero y perdería las fotos en cada deploy.
+ */
+export const mediaAssets = pgTable("media_assets", {
+  id: serial("id").primaryKey(),
+  name: text("name").notNull().unique(),
+  mime: text("mime").notNull().default("image/webp"),
+  bytes: bytea("bytes").notNull(),
+  width: integer("width").notNull().default(0),
+  height: integer("height").notNull().default(0),
+  originalBytes: integer("original_bytes").notNull().default(0),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
 /* ------------------------------------------------------------------ */
