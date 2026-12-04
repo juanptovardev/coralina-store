@@ -3,8 +3,9 @@
 import { useState } from "react";
 import { uploadProductImage } from "@/lib/image-upload";
 
-const SAFE_URL_PREFIX = /^(https:\/\/images\.pexels\.com\/|\/uploads\/products\/)/i;
+const SAFE_URL_PREFIX = /^(https:\/\/images\.pexels\.com\/|\/uploads\/products\/|https:\/\/[^/]+\.public\.blob\.vercel-storage\.com\/products\/)/i;
 const IMAGE_EXT = /\.(webp|jpe?g|png|gif|avif)$/i;
+const MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
 
 function kb(bytes: number): string {
   return (bytes / 1024).toFixed(0);
@@ -34,11 +35,19 @@ export function ImageUploadField({
   async function handleFile(file: File) {
     setError("");
     setDone("");
+    if (file.size > MAX_UPLOAD_BYTES) {
+      setError("La imagen no puede pesar más de 5 MB.");
+      return;
+    }
     setPhase("compressing");
     const res = await uploadProductImage(file, { onPhase: (p) => setPhase(p) });
     setPhase(null);
     if (!res.ok) {
       setError(res.error);
+      return;
+    }
+    if (!SAFE_URL_PREFIX.test(res.url)) {
+      setError("La respuesta del servidor no devolvió una ruta de imagen válida.");
       return;
     }
     setDone(

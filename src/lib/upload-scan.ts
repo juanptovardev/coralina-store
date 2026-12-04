@@ -1,7 +1,7 @@
 /** Scanner de referencias de imágenes subidas (GC de huérfanas, F5). */
 
-// Captura el segmento tras /uploads/products/ hasta comilla/espacio/backslash/slash.
-export const UPLOAD_URL_RE = /\/uploads\/products\/([^"'\s\\/]+)/g;
+// Captura el segmento de archivo tanto en uploads locales como en Vercel Blob.
+export const UPLOAD_URL_RE = /\/uploads\/products\/([^"'\s\\/]+)|https:\/\/[^"'\s]+\.public\.blob\.vercel-storage\.com\/products\/([^"'\s\\/]+)/g;
 
 /**
  * Recolecta en `into` los nombres de archivo referenciados en cualquier
@@ -14,7 +14,8 @@ export const UPLOAD_URL_RE = /\/uploads\/products\/([^"'\s\\/]+)/g;
 export function collectUploadNames(value: unknown, into: Set<string>) {
   if (typeof value === "string") {
     for (const m of value.matchAll(UPLOAD_URL_RE)) {
-      into.add(m[1].split(/[?#]/)[0]);
+      const name = (m[1] ?? m[2])?.split(/[?#]/)[0];
+      if (name) into.add(name);
     }
   } else if (Array.isArray(value)) {
     for (const v of value) collectUploadNames(v, into);

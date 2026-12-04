@@ -5,7 +5,7 @@ const csp = [
   "default-src 'self'",
   "script-src 'self' 'unsafe-inline'",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "img-src 'self' data: blob: https://images.pexels.com",
+  "img-src 'self' data: blob: https://images.pexels.com https://*.public.blob.vercel-storage.com",
   "font-src 'self' data: https://fonts.gstatic.com",
   "connect-src 'self'",
   "form-action 'self'",

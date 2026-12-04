@@ -40,6 +40,23 @@ ok("%2F queda crudo (sin decode: nunca igualaría un nombre de disco)", set.has(
 ok("URLs externas ignoradas", !set.has("x.jpg"));
 ok("sin capturas espurias", set.size === 5);
 
+// Las referencias en Vercel Blob también deben contar como "en uso".
+const blob = new Set<string>();
+collectUploadNames(
+  {
+    local: "/uploads/products/d.webp",
+    blob: "https://store.public.blob.vercel-storage.com/products/e.webp",
+    blobQuery: "https://store.public.blob.vercel-storage.com/products/f.webp?v=2",
+    otro: "https://cdn.example.com/products/g.webp",
+  },
+  blob,
+);
+ok("nombre local capturado", blob.has("d.webp"));
+ok("nombre en Blob capturado", blob.has("e.webp"));
+ok("nombre en Blob con query capturado", blob.has("f.webp"));
+ok("Blob ajeno al proyecto ignorado", !blob.has("g.webp"));
+ok("sin capturas espurias en Blob", blob.size === 3);
+
 // Strings vacíos/arrays vacíos no rompen nada (cobertura del else-if).
 const vacio = new Set<string>();
 let sinLanzar = true;
