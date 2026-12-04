@@ -3,6 +3,10 @@ import type { ReactNode } from "react";
 import { getTokens } from "@/lib/queries";
 import "./globals.css";
 
+// El CSP usa un nonce por peticion. Las paginas prerenderizadas guardan sus
+// scripts inline sin nonce, asi que se renderiza por request en toda la app.
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Coralina — Swimwear hecho para el oleaje",
   description:
